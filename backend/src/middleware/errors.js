@@ -6,9 +6,24 @@ function errorHandler(error, req, res, next) {
   console.error(error);
 
   if (error.code === 'SQLITE_CONSTRAINT') {
+    const detail = error.message || '';
+    let message = 'No se pudo guardar la información porque no cumple una restricción de datos.';
+
+    if (detail.includes('users.email')) {
+      message = 'No se puede guardar el usuario, porque ya hay uno con ese correo registrado.';
+    } else if (detail.includes('users.username')) {
+      message = 'No se puede guardar el usuario, porque ya hay uno con ese nombre de usuario registrado.';
+    } else if (detail.includes('roles.name')) {
+      message = 'No se puede guardar el rol, porque ya existe uno con ese nombre.';
+    } else if (detail.includes('stages.stage_order')) {
+      message = 'No se puede guardar la etapa, porque ya existe una etapa con ese orden.';
+    } else if (detail.includes('requirements')) {
+      message = 'No se puede guardar el requisito. Revisa que los datos estén completos y sean válidos.';
+    }
+
     return res.status(400).json({
-      message: 'No se pudo guardar la información porque existe una restricción de datos.',
-      detail: error.message
+      message,
+      detail
     });
   }
 

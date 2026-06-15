@@ -71,11 +71,21 @@ export default function AdminPanelPage() {
     }
   }
 
+  function fieldTypeLabel(type) {
+    const labels = {
+      checkbox: 'Casilla',
+      text: 'Texto corto',
+      textarea: 'Texto largo',
+      select: 'Lista desplegable'
+    };
+    return labels[type] || type;
+  }
+
   return (
     <div className="page admin-page">
       <header className="page-header">
         <div>
-          <h1>Panel de administración</h1>
+          <h1>Administración del flujo</h1>
           <p>Configura el flujo inicial, roles responsables y requisitos por etapa.</p>
         </div>
       </header>
@@ -113,7 +123,7 @@ export default function AdminPanelPage() {
               <select value={requirementForm.field_type} onChange={(e) => setRequirementForm({ ...requirementForm, field_type: e.target.value })}>
                 <option value="checkbox">Checkbox</option>
                 <option value="text">Texto</option>
-                <option value="textarea">Observación larga</option>
+                <option value="textarea">Texto largo</option>
                 <option value="select">Lista desplegable</option>
               </select>
             </label>
@@ -141,7 +151,7 @@ export default function AdminPanelPage() {
               </div>
               <ul>
                 {stage.requirements.map((requirement) => (
-                  <li key={requirement.id}>{requirement.label} · {requirement.field_type} {requirement.required ? '· obligatorio' : ''}</li>
+                  <li key={requirement.id}>{requirement.label} · {fieldTypeLabel(requirement.field_type)}{requirement.required ? ' · obligatorio' : ''}</li>
                 ))}
               </ul>
             </article>

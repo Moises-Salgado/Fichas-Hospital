@@ -10,6 +10,17 @@ function canHandleStage(user, stage) {
   return user.role_name === 'Administrador' || user.role_name === stage.responsible_role;
 }
 
+function canEditRequirements(user, patient, stage) {
+  if (patient.current_status === 'Finalizado') return false;
+  if (!canHandleStage(user, stage)) return false;
+  return stage.stage_order === patient.current_stage_order || stage.stage_order === patient.current_stage_order - 1;
+}
+
+function canTakeStageAction(user, patient, stage) {
+  if (patient.current_status === 'Finalizado') return false;
+  return stage.stage_order === patient.current_stage_order && canHandleStage(user, stage);
+}
+
 function parseOptions(optionsJson) {
   try {
     return optionsJson ? JSON.parse(optionsJson) : [];
@@ -68,7 +79,7 @@ router.get('/', authenticate, asyncHandler(async (req, res) => {
   res.json({ patients });
 }));
 
-router.post('/', authenticate, requireRoles('Administrativo', 'MÃ©dico'), asyncHandler(async (req, res) => {
+router.post('/', authenticate, requireRoles('Administrativo', 'Médico'), asyncHandler(async (req, res) => {
   const {
     full_name,
     rut,
@@ -79,7 +90,7 @@ router.post('/', authenticate, requireRoles('Administrativo', 'MÃ©dico'), asyn
   } = req.body;
 
   if (!full_name || !rut || !clinical_record_number || !admission_date) {
-    return res.status(400).json({ message: 'Nombre, RUT, nÃºmero de ficha y fecha de ingreso son obligatorios.' });
+    return res.status(400).json({ message: 'Nombre, RUT, número de ficha y fecha de ingreso son obligatorios.' });
   }
 
   const firstStage = await get('SELECT stage_order FROM stages WHERE active = 1 ORDER BY stage_order ASC LIMIT 1');
@@ -102,7 +113,7 @@ router.post('/', authenticate, requireRoles('Administrativo', 'MÃ©dico'), asyn
   await createAuditLog({
     user: req.user,
     patientId: result.id,
-    action: 'creaciÃ³n',
+    action: 'creación',
     comments: 'Ficha digital creada.'
   });
 
@@ -156,7 +167,18 @@ router.get('/:id', authenticate, asyncHandler(async (req, res) => {
         reviewed_by_name: row.reviewed_by_name,
         observations: row.review_observations,
         is_current: row.stage_order === patient.current_stage_order,
-        can_act: row.stage_order === patient.current_stage_order && canHandleStage(req.user, { responsible_role: row.responsible_role }),
+        can_edit_requirements: canEditRequirements(req.user, patient, {
+          stage_order: row.stage_order,
+          responsible_role: row.responsible_role
+        }),
+        can_take_action: canTakeStageAction(req.user, patient, {
+          stage_order: row.stage_order,
+          responsible_role: row.responsible_role
+        }),
+        can_act: canTakeStageAction(req.user, patient, {
+          stage_order: row.stage_order,
+          responsible_role: row.responsible_role
+        }),
         requirements: []
       });
     }
@@ -187,7 +209,7 @@ router.get('/:id', authenticate, asyncHandler(async (req, res) => {
   res.json({ patient, stages: Array.from(stageMap.values()), history });
 }));
 
-router.put('/:id', authenticate, requireRoles('Administrativo', 'MÃ©dico'), asyncHandler(async (req, res) => {
+router.put('/:id', authenticate, requireRoles('Administrativo', 'Médico'), asyncHandler(async (req, res) => {
   const { id } = req.params;
   const current = await get('SELECT * FROM patients WHERE id = ?', [id]);
   if (!current) return res.status(404).json({ message: 'Paciente no encontrado.' });
@@ -208,7 +230,7 @@ router.put('/:id', authenticate, requireRoles('Administrativo', 'MÃ©dico'), as
     [full_name, rut, clinical_record_number, diagnosis, admission_date, observations, id]
   );
 
-  await createAuditLog({ user: req.user, patientId: id, action: 'ediciÃ³n', comments: 'Datos generales de ficha actualizados.' });
+  await createAuditLog({ user: req.user, patientId: id, action: 'edición', comments: 'Datos generales de ficha actualizados.' });
   const updated = await get('SELECT * FROM patients WHERE id = ?', [id]);
   res.json({ patient: updated });
 }));
@@ -223,16 +245,48 @@ router.post('/:id/stages/:stageId/save-requirements', authenticate, asyncHandler
   const stage = await getStageWithRole(stageId);
   if (!stage) return res.status(404).json({ message: 'Etapa no encontrada.' });
 
-  if (patient.current_stage_order !== stage.stage_order) {
-    return res.status(400).json({ message: 'Solo se puede modificar la etapa actual de la ficha.' });
+  if (!canEditRequirements(req.user, patient, stage)) {
+    return res.status(400).json({ message: 'Solo se puede modificar la etapa actual o la etapa inmediatamente anterior.' });
   }
 
   if (!canHandleStage(req.user, stage)) {
     return res.status(403).json({ message: 'Tu rol no puede modificar esta etapa.' });
   }
 
-  const requirements = await all('SELECT id FROM requirements WHERE stage_id = ? AND active = 1', [stageId]);
+  const requirements = await all(
+    `SELECT requirements.*, prv.value
+     FROM requirements
+     LEFT JOIN patient_requirement_values AS prv
+       ON prv.requirement_id = requirements.id AND prv.patient_id = ?
+     WHERE requirements.stage_id = ? AND requirements.active = 1`,
+    [id, stageId]
+  );
   const allowedIds = new Set(requirements.map((requirement) => String(requirement.id)));
+  const nextValues = new Map(requirements.map((requirement) => [String(requirement.id), requirement.value || '']));
+
+  for (const [requirementId, rawValue] of Object.entries(values)) {
+    if (!allowedIds.has(String(requirementId))) continue;
+    nextValues.set(String(requirementId), normalizeValue(rawValue));
+  }
+
+  const review = await get(
+    'SELECT status FROM patient_stage_reviews WHERE patient_id = ? AND stage_id = ?',
+    [id, stageId]
+  );
+
+  if (review?.status === 'Aprobado') {
+    const missing = requirements.filter((requirement) => !isRequirementCompleted({
+      ...requirement,
+      required: requirement.required === 1
+    }, nextValues.get(String(requirement.id))));
+
+    if (missing.length > 0) {
+      return res.status(400).json({
+        message: 'No se puede guardar. Esta etapa ya está aprobada y debe mantener completos sus requisitos obligatorios.',
+        missing: missing.map((requirement) => requirement.label)
+      });
+    }
+  }
 
   for (const [requirementId, rawValue] of Object.entries(values)) {
     if (!allowedIds.has(String(requirementId))) continue;
@@ -247,23 +301,27 @@ router.post('/:id/stages/:stageId/save-requirements', authenticate, asyncHandler
 
   await run(
     `UPDATE patient_stage_reviews
-     SET status = 'En revisiÃ³n', updated_at = CURRENT_TIMESTAMP
+     SET status = 'En revisión', updated_at = CURRENT_TIMESTAMP
      WHERE patient_id = ? AND stage_id = ? AND status != 'Aprobado'`,
     [id, stageId]
   );
 
-  await run(
-    `UPDATE patients
-     SET current_status = 'En revisiÃ³n', updated_at = CURRENT_TIMESTAMP
-     WHERE id = ?`,
-    [id]
-  );
+  if (patient.current_stage_order === stage.stage_order) {
+    await run(
+      `UPDATE patients
+       SET current_status = 'En revisión', updated_at = CURRENT_TIMESTAMP
+       WHERE id = ?`,
+      [id]
+    );
+  } else {
+    await run('UPDATE patients SET updated_at = CURRENT_TIMESTAMP WHERE id = ?', [id]);
+  }
 
   await createAuditLog({
     user: req.user,
     patientId: id,
     stageId,
-    action: 'ediciÃ³n de requisitos',
+    action: 'edición de requisitos',
     comments: `Requisitos actualizados en etapa: ${stage.name}`
   });
 
@@ -275,7 +333,7 @@ router.post('/:id/stages/:stageId/action', authenticate, asyncHandler(async (req
   const { action, observations = '' } = req.body;
 
   if (!['approve', 'observe', 'reject'].includes(action)) {
-    return res.status(400).json({ message: 'AcciÃ³n no vÃ¡lida.' });
+    return res.status(400).json({ message: 'Acción no válida.' });
   }
 
   const patient = await get('SELECT * FROM patients WHERE id = ?', [id]);
@@ -283,6 +341,10 @@ router.post('/:id/stages/:stageId/action', authenticate, asyncHandler(async (req
 
   const stage = await getStageWithRole(stageId);
   if (!stage) return res.status(404).json({ message: 'Etapa no encontrada.' });
+
+  if (patient.current_status === 'Finalizado') {
+    return res.status(400).json({ message: 'La ficha ya está finalizada y no admite nuevas acciones.' });
+  }
 
   if (patient.current_stage_order !== stage.stage_order) {
     return res.status(400).json({ message: 'Solo se puede actuar sobre la etapa actual de la ficha.' });
@@ -293,7 +355,7 @@ router.post('/:id/stages/:stageId/action', authenticate, asyncHandler(async (req
   }
 
   if ((action === 'observe' || action === 'reject') && !observations.trim()) {
-    return res.status(400).json({ message: 'Debes ingresar una observaciÃ³n o motivo.' });
+    return res.status(400).json({ message: 'Debes ingresar una observación o motivo.' });
   }
 
   if (action === 'approve') {
@@ -346,7 +408,7 @@ router.post('/:id/stages/:stageId/action', authenticate, asyncHandler(async (req
         user: req.user,
         patientId: id,
         stageId,
-        action: 'aprobaciÃ³n',
+        action: 'aprobación',
         comments: observations.trim() || `Etapa aprobada: ${stage.name}`
       });
       await createAuditLog({
@@ -355,7 +417,7 @@ router.post('/:id/stages/:stageId/action', authenticate, asyncHandler(async (req
         action: 'avance de etapa',
         comments: `Ficha avanzada a: ${nextStage.name}`
       });
-      return res.json({ message: `Etapa aprobada. La ficha avanzÃ³ a: ${nextStage.name}` });
+      return res.json({ message: `Etapa aprobada. La ficha avanzó a: ${nextStage.name}` });
     }
 
     await run(
@@ -368,20 +430,20 @@ router.post('/:id/stages/:stageId/action', authenticate, asyncHandler(async (req
       user: req.user,
       patientId: id,
       stageId,
-      action: 'aprobaciÃ³n',
+      action: 'aprobación',
       comments: observations.trim() || `Etapa aprobada: ${stage.name}`
     });
     await createAuditLog({
       user: req.user,
       patientId: id,
-      action: 'finalizaciÃ³n',
+      action: 'finalización',
       comments: 'Ficha finalizada.'
     });
-    return res.json({ message: 'Etapa aprobada. La ficha quedÃ³ finalizada.' });
+    return res.json({ message: 'Etapa aprobada. La ficha quedó finalizada.' });
   }
 
   const newStatus = action === 'observe' ? 'Observado' : 'Rechazado';
-  const auditAction = action === 'observe' ? 'observaciÃ³n' : 'rechazo';
+  const auditAction = action === 'observe' ? 'observación' : 'rechazo';
 
   await run(
     `UPDATE patient_stage_reviews

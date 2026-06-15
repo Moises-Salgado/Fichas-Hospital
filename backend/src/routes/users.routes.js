@@ -8,7 +8,13 @@ const router = express.Router();
 
 function publicUserSelect() {
   return `SELECT users.id, users.name, users.username, users.email, users.active,
-            users.created_at, users.updated_at, roles.id AS role_id, roles.name AS role_name
+            users.created_at, users.updated_at, roles.id AS role_id, roles.name AS role_name,
+            CASE WHEN (
+              (SELECT COUNT(*) FROM patients WHERE created_by = users.id) +
+              (SELECT COUNT(*) FROM patient_stage_reviews WHERE reviewed_by = users.id) +
+              (SELECT COUNT(*) FROM patient_requirement_values WHERE updated_by = users.id) +
+              (SELECT COUNT(*) FROM audit_logs WHERE user_id = users.id)
+            ) > 0 THEN 1 ELSE 0 END AS has_history
      FROM users
      INNER JOIN roles ON roles.id = users.role_id`;
 }
@@ -30,6 +36,27 @@ async function getPublicUserById(id) {
 
 async function validateRole(roleId) {
   return get('SELECT id, name FROM roles WHERE id = ?', [roleId]);
+}
+
+async function findUserConflict({ username, email, excludeId = 0 }) {
+  return get(
+    `SELECT username, email
+     FROM users
+     WHERE id != ? AND (LOWER(username) = LOWER(?) OR LOWER(email) = LOWER(?))
+     LIMIT 1`,
+    [excludeId, username, email]
+  );
+}
+
+function duplicateUserMessage(conflict, { username, email }) {
+  if (!conflict) return null;
+  if (conflict.email.toLowerCase() === email.toLowerCase()) {
+    return 'No se puede guardar el usuario, porque ya hay uno con ese correo registrado.';
+  }
+  if (conflict.username.toLowerCase() === username.toLowerCase()) {
+    return 'No se puede guardar el usuario, porque ya hay uno con ese nombre de usuario registrado.';
+  }
+  return 'No se puede guardar el usuario, porque ya existe una cuenta con esos datos.';
 }
 
 async function userHasClinicalHistory(userId) {
@@ -69,6 +96,12 @@ router.post('/', authenticate, requireAdmin, asyncHandler(async (req, res) => {
     return res.status(400).json({ message: 'Rol no válido.' });
   }
 
+  const conflict = await findUserConflict({ username, email });
+  const conflictMessage = duplicateUserMessage(conflict, { username, email });
+  if (conflictMessage) {
+    return res.status(400).json({ message: conflictMessage });
+  }
+
   const passwordHash = await bcrypt.hash(password, 10);
   const result = await run(
     `INSERT INTO users (name, username, email, password_hash, role_id, active)
@@ -103,6 +136,12 @@ router.put('/:id', authenticate, requireAdmin, asyncHandler(async (req, res) => 
   const role = await validateRole(role_id);
   if (!role) {
     return res.status(400).json({ message: 'Rol no válido.' });
+  }
+
+  const conflict = await findUserConflict({ username, email, excludeId: userId });
+  const conflictMessage = duplicateUserMessage(conflict, { username, email });
+  if (conflictMessage) {
+    return res.status(400).json({ message: conflictMessage });
   }
 
   if (userId === req.user.id && (active !== 1 || role.name !== 'Administrador')) {

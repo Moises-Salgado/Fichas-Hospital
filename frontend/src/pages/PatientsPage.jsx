@@ -56,7 +56,7 @@ export default function PatientsPage() {
       <section>
         <header className="page-header compact">
           <div>
-            <h1>Pacientes</h1>
+            <h1>Fichas digitales</h1>
             <p>Crear y consultar fichas digitales.</p>
           </div>
         </header>
@@ -66,9 +66,9 @@ export default function PatientsPage() {
           <form className="form-grid" onSubmit={createPatient}>
             <label>Nombre completo<input value={form.full_name} onChange={(e) => updateField('full_name', e.target.value)} required /></label>
             <label>RUT o identificador<input value={form.rut} onChange={(e) => updateField('rut', e.target.value)} required /></label>
-            <label>Número ficha clínica<input value={form.clinical_record_number} onChange={(e) => updateField('clinical_record_number', e.target.value)} required /></label>
-            <label>Fecha ingreso<input type="date" value={form.admission_date} onChange={(e) => updateField('admission_date', e.target.value)} required /></label>
-            <label className="span-2">Diagnóstico o motivo<textarea value={form.diagnosis} onChange={(e) => updateField('diagnosis', e.target.value)} /></label>
+            <label>Número de ficha clínica<input value={form.clinical_record_number} onChange={(e) => updateField('clinical_record_number', e.target.value)} required /></label>
+            <label>Fecha de ingreso<input type="date" value={form.admission_date} onChange={(e) => updateField('admission_date', e.target.value)} required /></label>
+            <label className="span-2">Diagnóstico o motivo clínico<textarea value={form.diagnosis} onChange={(e) => updateField('diagnosis', e.target.value)} /></label>
             <label className="span-2">Observaciones generales<textarea value={form.observations} onChange={(e) => updateField('observations', e.target.value)} /></label>
             {error && <div className="alert error span-2">{error}</div>}
             {message && <div className="alert success span-2">{message}</div>}

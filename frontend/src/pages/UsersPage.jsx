@@ -6,6 +6,7 @@ const emptyForm = {
   username: '',
   email: '',
   password: '',
+  password_confirm: '',
   role_id: '',
   active: true
 };
@@ -17,6 +18,8 @@ export default function UsersPage() {
   const [editingUserId, setEditingUserId] = useState(null);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showPasswordConfirm, setShowPasswordConfirm] = useState(false);
 
   const isEditing = Boolean(editingUserId);
 
@@ -41,6 +44,8 @@ export default function UsersPage() {
   function resetForm() {
     setForm(emptyForm);
     setEditingUserId(null);
+    setShowPassword(false);
+    setShowPasswordConfirm(false);
     setError('');
     setMessage('');
   }
@@ -52,11 +57,19 @@ export default function UsersPage() {
       username: user.username,
       email: user.email,
       password: '',
+      password_confirm: '',
       role_id: String(user.role_id),
       active: user.active === 1 || user.active === true
     });
+    setShowPassword(false);
+    setShowPasswordConfirm(false);
     setError('');
     setMessage('');
+  }
+
+  function editPassword(user) {
+    editUser(user);
+    setMessage('Ingresa una nueva contraseña para restablecer el acceso de este usuario.');
   }
 
   async function saveUser(event) {
@@ -68,6 +81,13 @@ export default function UsersPage() {
       ...form,
       role_id: Number(form.role_id)
     };
+
+    if (payload.password !== payload.password_confirm) {
+      setError('Las contraseñas no coinciden.');
+      return;
+    }
+
+    delete payload.password_confirm;
 
     if (isEditing && !payload.password) {
       delete payload.password;
@@ -84,6 +104,8 @@ export default function UsersPage() {
 
       setForm(emptyForm);
       setEditingUserId(null);
+      setShowPassword(false);
+      setShowPasswordConfirm(false);
       await load();
     } catch (err) {
       setError(err.message);
@@ -91,7 +113,8 @@ export default function UsersPage() {
   }
 
   async function deleteUser(user) {
-    const confirmed = window.confirm(`¿Eliminar el usuario ${user.name}? Esta acción no se puede deshacer.`);
+    const action = user.has_history ? 'desactivar' : 'eliminar';
+    const confirmed = window.confirm(`¿Quieres ${action} el usuario ${user.name}?`);
     if (!confirmed) return;
 
     setError('');
@@ -112,22 +135,59 @@ export default function UsersPage() {
   return (
     <div className="page two-columns">
       <section className="card">
-        <h1>Gestión de usuarios</h1>
-        <p className="hint">Crea, edita, desactiva o elimina cuentas del sistema.</p>
+        <h1>{isEditing ? 'Editar usuario' : 'Gestión de usuarios'}</h1>
+        <p className="hint">
+          {isEditing
+            ? 'La contraseña actual no se puede ver por seguridad. Puedes escribir una nueva para cambiarla.'
+            : 'Crea, edita, desactiva o elimina cuentas sin historial clínico.'}
+        </p>
         <form className="form-grid" onSubmit={saveUser}>
           <label>Nombre<input value={form.name} onChange={(e) => update('name', e.target.value)} required /></label>
           <label>Usuario<input value={form.username} onChange={(e) => update('username', e.target.value)} required /></label>
           <label>Correo<input type="email" value={form.email} onChange={(e) => update('email', e.target.value)} required /></label>
           <label>
-            Contraseña
-            <input
-              type="password"
-              value={form.password}
-              onChange={(e) => update('password', e.target.value)}
-              required={!isEditing}
-              minLength={form.password || !isEditing ? 8 : undefined}
-              placeholder={isEditing ? 'Dejar en blanco para mantenerla' : ''}
-            />
+            {isEditing ? 'Nueva contraseña' : 'Contraseña'}
+            <div className="password-field">
+              <input
+                type={showPassword ? 'text' : 'password'}
+                value={form.password}
+                onChange={(e) => update('password', e.target.value)}
+                required={!isEditing}
+                minLength={form.password || !isEditing ? 8 : undefined}
+                placeholder={isEditing ? 'Dejar en blanco para mantener la actual' : ''}
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPassword((value) => !value)}
+                aria-label={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+                title={showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'}
+              >
+                {showPassword ? 'Ocultar' : 'Ver'}
+              </button>
+            </div>
+          </label>
+          <label>
+            {isEditing ? 'Repetir nueva contraseña' : 'Repetir contraseña'}
+            <div className="password-field">
+              <input
+                type={showPasswordConfirm ? 'text' : 'password'}
+                value={form.password_confirm}
+                onChange={(e) => update('password_confirm', e.target.value)}
+                required={!isEditing || Boolean(form.password)}
+                minLength={form.password_confirm || !isEditing ? 8 : undefined}
+                placeholder={isEditing ? 'Repetir solo si cambias contraseña' : ''}
+              />
+              <button
+                type="button"
+                className="password-toggle"
+                onClick={() => setShowPasswordConfirm((value) => !value)}
+                aria-label={showPasswordConfirm ? 'Ocultar contraseña repetida' : 'Mostrar contraseña repetida'}
+                title={showPasswordConfirm ? 'Ocultar contraseña repetida' : 'Mostrar contraseña repetida'}
+              >
+                {showPasswordConfirm ? 'Ocultar' : 'Ver'}
+              </button>
+            </div>
           </label>
           <label>Rol
             <select value={form.role_id} onChange={(e) => update('role_id', e.target.value)} required>
@@ -173,7 +233,16 @@ export default function UsersPage() {
                   <td>
                     <div className="row-actions">
                       <button type="button" className="button secondary compact" onClick={() => editUser(user)}>Editar</button>
-                      <button type="button" className="button danger compact" onClick={() => deleteUser(user)}>Eliminar</button>
+                      <button type="button" className="button secondary compact" onClick={() => editPassword(user)}>Contraseña</button>
+                      <button
+                        type="button"
+                        className="button danger compact"
+                        onClick={() => deleteUser(user)}
+                        disabled={user.has_history && !user.active}
+                        title={user.has_history ? 'Tiene historial clínico: se desactiva para conservar trazabilidad.' : 'Eliminar usuario sin historial.'}
+                      >
+                        {user.has_history ? (user.active ? 'Desactivar' : 'Desactivado') : 'Eliminar'}
+                      </button>
                     </div>
                   </td>
                 </tr>

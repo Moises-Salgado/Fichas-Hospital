@@ -12,6 +12,7 @@ export default function PatientDetailPage() {
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
   const [loading, setLoading] = useState(true);
+  const [selectedStageId, setSelectedStageId] = useState(null);
 
   async function loadPatient() {
     setLoading(true);
@@ -26,6 +27,10 @@ export default function PatientDetailPage() {
         });
       });
       setValues(nextValues);
+      setSelectedStageId((current) => {
+        if (current && response.stages.some((stage) => stage.id === current)) return current;
+        return response.stages.find((stage) => stage.is_current)?.id || response.stages[0]?.id || null;
+      });
     } catch (err) {
       setError(err.message);
     } finally {
@@ -38,24 +43,32 @@ export default function PatientDetailPage() {
   }, [id]);
 
   const currentStage = useMemo(() => data.stages.find((stage) => stage.is_current), [data.stages]);
+  const selectedStage = useMemo(
+    () => data.stages.find((stage) => stage.id === selectedStageId) || currentStage,
+    [data.stages, selectedStageId, currentStage]
+  );
 
   function updateRequirement(requirementId, value) {
     setValues((current) => ({ ...current, [requirementId]: value }));
   }
 
   async function saveRequirements() {
-    if (!currentStage) return;
+    if (!selectedStage) return;
     setError('');
     setMessage('');
     try {
-      await api(`/patients/${id}/stages/${currentStage.id}/save-requirements`, {
+      await api(`/patients/${id}/stages/${selectedStage.id}/save-requirements`, {
         method: 'POST',
         body: { values }
       });
       setMessage('Requisitos guardados correctamente.');
       await loadPatient();
     } catch (err) {
-      setError(err.message);
+      if (err.details?.missing?.length) {
+        setError(`${err.message}: ${err.details.missing.join(', ')}`);
+      } else {
+        setError(err.message);
+      }
     }
   }
 
@@ -111,51 +124,61 @@ export default function PatientDetailPage() {
       <div className="detail-grid">
         <section className="card">
           <h2>Flujo por etapas</h2>
-          <StageTimeline stages={data.stages} />
+          <StageTimeline stages={data.stages} selectedStageId={selectedStage?.id} onSelectStage={setSelectedStageId} />
         </section>
 
         <section className="card">
-          <h2>Etapa actual</h2>
-          {!currentStage || data.patient.current_status === 'Finalizado' ? (
-            <p className="empty">La ficha no tiene etapas pendientes.</p>
+          <h2>{selectedStage?.is_current ? 'Etapa actual' : 'Etapa seleccionada'}</h2>
+          {!selectedStage ? (
+            <p className="empty">La ficha no tiene etapas configuradas.</p>
           ) : (
             <>
               <div className="stage-head">
                 <div>
-                  <h3>{currentStage.name}</h3>
-                  <p>{currentStage.description}</p>
+                  <h3>{selectedStage.name}</h3>
+                  <p>{selectedStage.description}</p>
                 </div>
-                <StatusBadge status={currentStage.review_status} />
+                <StatusBadge status={selectedStage.review_status} />
               </div>
-              <p className="hint">Rol responsable: {currentStage.responsible_role}</p>
+              <p className="hint">Rol responsable: {selectedStage.responsible_role}</p>
 
               <div className="requirements">
-                {currentStage.requirements.map((requirement) => (
+                {selectedStage.requirements.map((requirement) => (
                   <RequirementField
                     key={requirement.id}
                     requirement={requirement}
                     value={values[requirement.id]}
-                    disabled={!currentStage.can_act}
+                    disabled={!selectedStage.can_edit_requirements}
                     onChange={(value) => updateRequirement(requirement.id, value)}
                   />
                 ))}
               </div>
 
-              {!currentStage.can_act && <div className="alert warning">Tu rol puede ver esta etapa, pero no modificarla.</div>}
+              {data.patient.current_status === 'Finalizado' && <div className="alert warning">Ficha finalizada: las etapas quedan disponibles solo para consulta.</div>}
+              {data.patient.current_status !== 'Finalizado' && !selectedStage.can_edit_requirements && <div className="alert warning">Tu rol puede ver esta etapa, pero no modificarla.</div>}
+              {selectedStage.can_edit_requirements && !selectedStage.is_current && (
+                <div className="alert warning">Puedes corregir esta etapa porque es la inmediatamente anterior. Si la ficha avanza otra etapa, quedará bloqueada.</div>
+              )}
 
-              <label>
-                Observación para aprobar, observar o rechazar
-                <textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Escribe una observación o motivo cuando corresponda." disabled={!currentStage.can_act} />
-              </label>
+              {selectedStage.is_current && (
+                <label>
+                  Observación para aprobar, observar o rechazar
+                  <textarea value={comment} onChange={(event) => setComment(event.target.value)} placeholder="Escribe una observación o motivo cuando corresponda." disabled={!selectedStage.can_take_action} />
+                </label>
+              )}
 
               {error && <div className="alert error">{error}</div>}
               {message && <div className="alert success">{message}</div>}
 
               <div className="actions-row">
-                <button className="button secondary" onClick={saveRequirements} disabled={!currentStage.can_act}>Guardar requisitos</button>
-                <button className="button success" onClick={() => stageAction('approve')} disabled={!currentStage.can_act}>Aprobar</button>
-                <button className="button warning" onClick={() => stageAction('observe')} disabled={!currentStage.can_act}>Observar</button>
-                <button className="button danger" onClick={() => stageAction('reject')} disabled={!currentStage.can_act}>Rechazar</button>
+                <button className="button secondary" onClick={saveRequirements} disabled={!selectedStage.can_edit_requirements}>Guardar requisitos</button>
+                {selectedStage.is_current && (
+                  <>
+                    <button className="button success" onClick={() => stageAction('approve')} disabled={!selectedStage.can_take_action}>Aprobar</button>
+                    <button className="button warning" onClick={() => stageAction('observe')} disabled={!selectedStage.can_take_action}>Observar</button>
+                    <button className="button danger" onClick={() => stageAction('reject')} disabled={!selectedStage.can_take_action}>Rechazar</button>
+                  </>
+                )}
               </div>
             </>
           )}
@@ -169,7 +192,7 @@ export default function PatientDetailPage() {
             <table>
               <thead>
                 <tr>
-                  <th>Fecha y hora</th>
+                  <th>Fecha</th>
                   <th>Usuario</th>
                   <th>Rol</th>
                   <th>Etapa</th>

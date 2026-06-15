@@ -37,10 +37,10 @@ export default function DashboardPage() {
     <div className="page">
       <header className="page-header">
         <div>
-          <h1>Dashboard</h1>
+          <h1>Panel de control</h1>
           <p>Vista rápida del estado de las fichas digitales.</p>
         </div>
-        <Link className="button primary" to="/pacientes">Crear paciente</Link>
+        <Link className="button primary" to="/pacientes">Nueva ficha</Link>
       </header>
 
       <section className="stats-grid">
@@ -55,7 +55,7 @@ export default function DashboardPage() {
 
       <section className="card">
         <div className="card-title-row">
-          <h2>Fichas</h2>
+          <h2>Fichas digitales</h2>
           <button className="button secondary" onClick={loadDashboard}>Aplicar filtros</button>
         </div>
 
